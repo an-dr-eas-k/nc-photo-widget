@@ -2,42 +2,49 @@ package io.github.an_dr_eas_k.ncphotowidget
 
 import kotlin.random.Random
 
-/** Back/forward history of shown photo ids, plus the one already chosen (and buffered) for the next tap. */
+/**
+ * Back/forward history of shown photo ids. The current photo sits in the middle of a window: up to [WINDOW] photos
+ * lie behind it and, once [fillAhead] has run, [WINDOW] already chosen ones ahead of it.
+ */
 class PhotoHistory(
     ids: List<Long> = emptyList(),
     pos: Int = 0,
-    prefetched: Long? = null,
     private val random: Random = Random.Default,
 ) {
     val ids: List<Long> get() = entries
     var pos = pos
-        private set
-    var prefetched = prefetched
         private set
 
     private val entries = ids.toMutableList()
 
     val current: Long? get() = entries.getOrNull(pos)
 
+    /** The photos after the current one, nearest first. */
+    val ahead: List<Long> get() = if (pos + 1 < entries.size) entries.subList(pos + 1, entries.size).toList() else emptyList()
+
     /** Moves forward in the history, or appends a new photo from [known] at its end. */
     fun next(known: LongArray): Long? {
-        if (pos < entries.size - 1) return entries[++pos]
-        val id = upcoming(known, entries.lastOrNull()) ?: return null
-        show(id)
-        prefetched = null
-        return id
+        if (pos >= entries.size - 1) {
+            entries.add(upcoming(known, entries.lastOrNull()) ?: return null)
+            pos = entries.size - 1
+        } else {
+            pos++
+        }
+        trim()
+        return current
     }
 
     fun previous(): Long? {
         pos = (pos - 1).coerceAtLeast(0)
+        trim()
         return current
     }
 
     /** Appends [id] and makes it the current entry. */
     fun show(id: Long) {
         entries.add(id)
-        while (entries.size > MAX_SIZE) entries.removeAt(0)
         pos = entries.size - 1
+        trim()
     }
 
     /** Removes the current entry, e.g. when the file no longer exists on the server. */
@@ -46,22 +53,38 @@ class PhotoHistory(
         pos = pos.coerceAtMost(entries.size - 1).coerceAtLeast(0)
     }
 
-    /** Previous, current and upcoming id; picks the upcoming one from [known] when the history ends here. */
-    fun neighbors(known: LongArray): Triple<Long?, Long?, Long?> {
-        val next = entries.getOrNull(pos + 1) ?: upcoming(known, current)?.also { prefetched = it }
-        return Triple(entries.getOrNull(pos - 1), current, next)
+    /** Removes every entry of [id] except the current one, e.g. a photo that cannot be downloaded. */
+    fun forget(id: Long) {
+        for (i in entries.indices.reversed()) {
+            if (i == pos || entries[i] != id) continue
+            entries.removeAt(i)
+            if (i < pos) pos--
+        }
     }
 
-    /** The prefetched photo while still valid, else a random one avoiding [last]. */
+    /** Chooses photos from [known] until [WINDOW] of them lie ahead of the current one. */
+    fun fillAhead(known: LongArray) {
+        while (entries.size - 1 - pos < WINDOW) entries.add(upcoming(known, entries.lastOrNull()) ?: return)
+    }
+
+    /** A random photo avoiding [last]. */
     private fun upcoming(known: LongArray, last: Long?): Long? {
-        prefetched?.takeIf { it in known && it != last }?.let { return it }
         if (known.isEmpty()) return null
         var id = known.random(random)
         repeat(5) { if (known.size > 1 && id == last) id = known.random(random) }
         return id
     }
 
+    private fun trim() {
+        while (pos > WINDOW) {
+            entries.removeAt(0)
+            pos--
+        }
+        while (entries.size - 1 - pos > WINDOW) entries.removeAt(entries.size - 1)
+    }
+
     companion object {
-        const val MAX_SIZE = 30
+        /** How many photos are kept on each side of the current one. */
+        const val WINDOW = 15
     }
 }

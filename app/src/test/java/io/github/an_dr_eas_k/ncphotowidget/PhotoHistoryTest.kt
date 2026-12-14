@@ -55,25 +55,12 @@ class PhotoHistoryTest {
     }
 
     @Test
-    fun nextUsesAndClearsValidPrefetch() {
-        val h = PhotoHistory(listOf(1), prefetched = 4)
-        assertEquals(4L, h.next(known))
-        assertNull(h.prefetched)
-    }
-
-    @Test
-    fun prefetchNoLongerInListIsIgnored() {
-        val h = PhotoHistory(listOf(1), prefetched = 99, random = Random(1))
-        assertNotEquals(99L, h.next(known))
-    }
-
-    @Test
-    fun historyIsCapped() {
+    fun historyIsCappedBehind() {
         val h = PhotoHistory()
         for (id in 1L..40L) h.show(id)
-        assertEquals(PhotoHistory.MAX_SIZE, h.ids.size)
+        assertEquals(PhotoHistory.WINDOW + 1, h.ids.size)
         assertEquals(40L, h.current)
-        assertEquals(11L, h.ids.first())
+        assertEquals(25L, h.ids.first())
     }
 
     @Test
@@ -88,19 +75,53 @@ class PhotoHistoryTest {
     }
 
     @Test
-    fun neighborsInsideHistory() {
-        val h = PhotoHistory(listOf(1, 2, 3), pos = 1)
-        assertEquals(Triple(1L, 2L, 3L), h.neighbors(known))
-        assertNull(h.prefetched)
+    fun fillAheadPlacesCurrentInTheMiddle() {
+        val h = PhotoHistory(random = Random(3))
+        for (id in 1L..20L) h.show(id)
+        h.fillAhead(known)
+        assertEquals(PhotoHistory.WINDOW, h.ahead.size)
+        assertEquals(2 * PhotoHistory.WINDOW + 1, h.ids.size)
+        assertEquals(20L, h.current)
     }
 
     @Test
-    fun neighborsAtEndPrefetchesAndNextUsesIt() {
-        val h = PhotoHistory(listOf(1, 2), pos = 1, random = Random(3))
-        val (previous, current, upcoming) = h.neighbors(known)
-        assertEquals(1L, previous)
-        assertEquals(2L, current)
-        assertEquals(upcoming, h.prefetched)
-        assertEquals(upcoming, h.next(known))
+    fun walkingForwardKeepsTheWindowFilled() {
+        val h = PhotoHistory(random = Random(3))
+        h.show(1)
+        h.fillAhead(known)
+        val upcoming = h.ahead
+        assertEquals(upcoming[0], h.next(known))
+        assertEquals(upcoming[1], h.next(known))
+        h.fillAhead(known)
+        assertEquals(PhotoHistory.WINDOW, h.ahead.size)
+        assertEquals(upcoming.drop(2), h.ahead.take(upcoming.size - 2))
+    }
+
+    @Test
+    fun previousDropsTheFarthestAheadOnceWindowIsFull() {
+        val h = PhotoHistory(random = Random(3))
+        for (id in 1L..20L) h.show(id)
+        h.fillAhead(known)
+        repeat(3) { h.previous() }
+        assertEquals(PhotoHistory.WINDOW, h.ahead.size)
+        assertEquals(17L, h.current)
+    }
+
+    @Test
+    fun forgetRemovesAheadEntriesAndKeepsPosition() {
+        val h = PhotoHistory(listOf(1, 2, 3, 4, 3), pos = 2)
+        h.forget(3)
+        assertEquals(listOf(1L, 2L, 3L, 4L), h.ids)
+        assertEquals(3L, h.current)
+        h.forget(1)
+        assertEquals(listOf(2L, 3L, 4L), h.ids)
+        assertEquals(3L, h.current)
+    }
+
+    @Test
+    fun fillAheadOnEmptyListDoesNothing() {
+        val h = PhotoHistory(listOf(1), pos = 0)
+        h.fillAhead(LongArray(0))
+        assertEquals(listOf(1L), h.ids)
     }
 }

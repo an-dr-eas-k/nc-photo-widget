@@ -53,6 +53,7 @@ class PhotoWorker(context: Context, params: WorkerParameters) : Worker(context, 
 
         val backup = state.backup()
         var retrying = false
+        var attempted: Long? = null
         try {
             repeat(3) {
                 val unfinished = if (action == ACTION_PREV) null else state.pending()
@@ -77,6 +78,7 @@ class PhotoWorker(context: Context, params: WorkerParameters) : Worker(context, 
                     WidgetUpdater.update(ctx, widgetId, ctx.getString(R.string.widget_empty))
                     return Result.success()
                 }
+                if (action != ACTION_PREV) attempted = id
                 try {
                     load(widgetId, client, state, id)
                     WidgetUpdater.update(ctx, widgetId, loading = moreQueued(widgetId))
@@ -93,7 +95,11 @@ class PhotoWorker(context: Context, params: WorkerParameters) : Worker(context, 
             // A replaced job leaves the widget to its successor.
             if (isStopped) return Result.success()
             // Keep showing the old picture. A photo that fails twice is given up, so the next tap moves on.
-            if (retrying) state.dropCurrent() else state.restore(backup)
+            if (retrying) state.dropCurrent() else {
+                state.restore(backup)
+                // Otherwise the photo stays in the history and every tap would fail on it again.
+                attempted?.let { state.forget(it) }
+            }
             state.setFailed(true)
         }
         WidgetUpdater.update(ctx, widgetId, loading = moreQueued(widgetId))
@@ -169,20 +175,26 @@ class PhotoWorker(context: Context, params: WorkerParameters) : Worker(context, 
     }
 
     /**
-     * Keeps the picture of every photo in the history, so walking back and forth needs no network,
-     * plus the next one, so the next tap switches without waiting. The oldest ones go as the history slides.
+     * Keeps the picture of every photo in the history window, so walking back and forth needs no network,
+     * and loads those still to come, nearest first, so the next taps switch without waiting.
+     * The oldest ones go as the window slides.
      */
     private fun fillBuffer(widgetId: Int, client: NextcloudClient, state: PhotoState) {
         val ctx = applicationContext
-        val next = state.neighbors().third
-        if (next != null && !WidgetUpdater.isBuffered(ctx, widgetId, next) && !isStopped) {
+        for (id in state.fillAhead()) {
+            if (isStopped) break
+            if (WidgetUpdater.isBuffered(ctx, widgetId, id)) continue
             try {
-                WidgetUpdater.buffer(ctx, widgetId, next, client.fetchPreview(next))
+                WidgetUpdater.buffer(ctx, widgetId, id, client.fetchPreview(id))
+            } catch (e: HttpException) {
+                // A photo that cannot be had is left out, so the taps do not run into it.
+                state.forget(id)
             } catch (e: Exception) {
-                // Not buffered: that tap downloads its picture instead.
+                // Probably offline: the taps download what is missing then.
+                break
             }
         }
-        if (!isStopped) WidgetUpdater.trimBuffer(ctx, widgetId, state.historyIds().toSet() + listOfNotNull(next))
+        if (!isStopped) WidgetUpdater.trimBuffer(ctx, widgetId, state.historyIds().toSet())
     }
 
     companion object {

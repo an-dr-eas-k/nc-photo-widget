@@ -16,15 +16,11 @@ class PhotoState(private val c: Context, private val widgetId: Int) {
         return PhotoHistory(
             (p.getString("history", "") ?: "").split(',').mapNotNull { it.toLongOrNull() },
             p.getInt("pos", 0),
-            p.getLong(KEY_PREFETCH, -1).takeIf { it >= 0 },
         )
     }
 
     private fun save(h: PhotoHistory) {
-        val editor = prefs.edit().putString("history", h.ids.joinToString(",")).putInt("pos", h.pos)
-        val prefetched = h.prefetched
-        if (prefetched == null) editor.remove(KEY_PREFETCH) else editor.putLong(KEY_PREFETCH, prefetched)
-        editor.apply()
+        prefs.edit().putString("history", h.ids.joinToString(",")).putInt("pos", h.pos).remove(KEY_PREFETCH).apply()
     }
 
     // Workers of one widget can overlap (a scan showing a photo while a tap moves on), so a change is read,
@@ -62,12 +58,16 @@ class PhotoState(private val c: Context, private val widgetId: Int) {
     /** The photo whose download was interrupted, to be retried instead of picking another one. */
     fun pending(): Long? = current()?.takeIf { it != shown() }
 
-    /** Every photo of the history; their pictures are kept for walking back and forth, also offline. */
+    /** Every photo of the history window; their pictures are kept for walking back and forth, also offline. */
     fun historyIds(): List<Long> = load().ids
 
     fun next(ids: LongArray): Long? = edit { next(ids) }
 
-    fun neighbors(): Triple<Long?, Long?, Long?> = edit { neighbors(knownIds()) }
+    /** Chooses the photos to come, so they can be loaded in advance; returns them, nearest first. */
+    fun fillAhead(): List<Long> = edit { fillAhead(knownIds()); ahead }
+
+    /** Gives up a photo that cannot be downloaded, so the next tap does not pick it again. */
+    fun forget(id: Long) = edit { forget(id) }
 
     fun show(id: Long) = edit { show(id) }
 
@@ -198,6 +198,7 @@ class PhotoState(private val c: Context, private val widgetId: Int) {
         private const val KEY_LIST_DURATION = "list_duration"
         private const val KEY_LAST_ID = "last_id"
         private const val KEY_LIST_ERROR = "list_error"
+        /** Written by earlier versions, which chose only one photo in advance. */
         private const val KEY_PREFETCH = "prefetch"
         private const val KEY_SHOWN = "shown"
         private const val KEY_SHOWN_PLAIN = "shown_plain"

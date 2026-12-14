@@ -1,0 +1,1 @@
+The picture you see now sits in the middle of the history: the 15 previous and the 15 upcoming pictures are kept on the device, also for offline use. Fixed the red exclamation mark that stayed after a failed download: a picture that cannot be loaded is skipped, so the next tap moves on.
